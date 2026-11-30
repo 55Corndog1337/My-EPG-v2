@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": 1795981124,
+  "generated_at": 1796004378,
   "buckets": 128,
   "channel_ids": 5451,
   "recovered_source_ids": 1813,
@@ -11,7 +11,7 @@
   "programmes_in_seven_day_window": 0,
   "window_hours": 24,
   "programmes_per_channel_cap": 12,
-  "max_bytes": 108435,
+  "max_bytes": 71125,
   "files": [
     "000.json",
     "001.json",
