@@ -1,6 +1,9 @@
 name: Clean obsolete generated EPG data
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Publish Searchable EPG Website']
+    types: [completed]
 permissions:
   contents: write
   actions: write
@@ -13,11 +16,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Confirm a fresh successful build and deployment
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" > /tmp/pages-jobs.json
+          gh api "repos/$REPO/actions/workflows/v4-xmltv.yml/runs?status=success&per_page=10" > /tmp/build-runs.json
+          ready=false
+          if jq -e 'any(.jobs[]; .conclusion == "success" and any(.steps[]; .name == "Run actions/deploy-pages@v4" and .conclusion == "success"))' /tmp/pages-jobs.json >/dev/null; then
+            for id in $(jq -r '.workflow_runs[] | .id' /tmp/build-runs.json); do
+              if gh api "repos/$REPO/actions/runs/$id/jobs" | jq -e 'any(.jobs[]; any(.steps[]; .name == "Publish combined guide" and .conclusion == "success"))' >/dev/null; then
+                ready=true
+                break
+              fi
+            done
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.ready == 'true'
         with:
           ref: main
           fetch-depth: 0
       - name: Validate current guide and determine retention cutoff
+        if: steps.gate.outputs.ready == 'true'
         id: validate
         run: |
           python3 - <<'PY'
@@ -29,8 +56,10 @@ jobs:
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "cutoff=$(date -u -d '48 hours ago' +%s)" >> "$GITHUB_OUTPUT"
       - name: Install history cleanup tool
+        if: steps.gate.outputs.ready == 'true'
         run: pip install git-filter-repo==2.47.0
       - name: Purge old generated guide versions only
+        if: steps.gate.outputs.ready == 'true'
         env:
           CUTOFF: ${{ steps.validate.outputs.cutoff }}
           ORIGINAL_HEAD: ${{ steps.validate.outputs.head }}
@@ -55,6 +84,7 @@ jobs:
             git push --force-with-lease=refs/heads/main:$ORIGINAL_HEAD origin HEAD:refs/heads/main
           fi
       - name: Delete expired non-Pages Actions artifacts
+        if: steps.gate.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
