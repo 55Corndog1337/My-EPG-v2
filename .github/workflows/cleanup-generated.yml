@@ -54,7 +54,7 @@ jobs:
           assert root.tag=='tv' and root.find('channel') is not None and root.find('programme') is not None
           PY
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "cutoff=$(date -u -d '48 hours ago' +%s)" >> "$GITHUB_OUTPUT"
+          echo "cutoff=$(date -u -d '24 hours ago' +%s)" >> "$GITHUB_OUTPUT"
       - name: Install history cleanup tool
         if: steps.gate.outputs.ready == 'true'
         run: pip install git-filter-repo==2.47.0
@@ -90,7 +90,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          cutoff=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          cutoff=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.created_at < \"$cutoff\" and .name != \"github-pages\") | .id" > /tmp/expired-artifacts
           while read -r id; do
             gh api --method DELETE "repos/$REPO/actions/artifacts/$id"
