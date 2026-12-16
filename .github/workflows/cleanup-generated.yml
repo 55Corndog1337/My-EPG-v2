@@ -1,8 +1,9 @@
 name: Clean obsolete generated EPG data
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '17 */6 * * *'
+  workflow_run:
+    workflows: ['Combined EPG 2 UK6 Sports37 AHL']
+    types: [completed]
 permissions:
   contents: write
   actions: write
@@ -11,26 +12,52 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cleanup:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
-      - name: Remove abandoned Roku generated outputs
+          ref: main
+          fetch-depth: 0
+      - name: Validate current guide and determine retention cutoff
+        id: validate
+        run: |
+          python3 - <<'PY'
+          import gzip, xml.etree.ElementTree as ET
+          with gzip.open('v4-output/epg.xml.gz','rb') as f:
+              root=ET.parse(f).getroot()
+          assert root.tag=='tv' and root.find('channel') is not None and root.find('programme') is not None
+          PY
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "cutoff=$(date -u -d '48 hours ago' +%s)" >> "$GITHUB_OUTPUT"
+      - name: Install history cleanup tool
+        run: pip install git-filter-repo==2.47.0
+      - name: Purge old generated guide versions only
+        env:
+          CUTOFF: ${{ steps.validate.outputs.cutoff }}
+          ORIGINAL_HEAD: ${{ steps.validate.outputs.head }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
-            git fetch --depth=1 origin main
-            git reset --hard origin/main
-            git rm -r --ignore-unmatch v5-output/roku-index v5-output/roku-guide.json
-            if git diff --cached --quiet; then break; fi
-            git commit -m "Remove retired Roku generated files"
-            if git push origin HEAD:main; then break; fi
-            if [ "$attempt" = 3 ]; then exit 1; fi
-          done
-      - name: Delete Actions artifacts older than 48 hours
+          # Preserve every current tracked file, including the latest guide.
+          git ls-tree -r HEAD > /tmp/before-tree
+          # Keep the last change before the cutoff as a baseline for each guide.
+          export KEEP_V4=$(git log -1 --before="@$CUTOFF" --format=%H -- v4-output/epg.xml.gz)
+          export KEEP_V5=$(git log -1 --before="@$CUTOFF" --format=%H -- v5-output/epg.xml.gz)
+          git filter-repo --force --refs refs/heads/main --commit-callback '
+          import os
+          paths = {b"v4-output/epg.xml.gz": os.environ["KEEP_V4"].encode(), b"v5-output/epg.xml.gz": os.environ["KEEP_V5"].encode()}
+          cutoff = int(os.environ["CUTOFF"])
+          if int(commit.committer_date.split()[0]) < cutoff:
+              commit.file_changes = [c for c in commit.file_changes if c.filename not in paths or commit.original_id == paths[c.filename]]
+          '
+          git ls-tree -r HEAD > /tmp/after-tree
+          # Refuse to publish if any current file changed.
+          diff -u /tmp/before-tree /tmp/after-tree
+          if [ "$(git rev-parse HEAD)" != "$ORIGINAL_HEAD" ]; then
+            git push --force-with-lease=refs/heads/main:$ORIGINAL_HEAD origin HEAD:refs/heads/main
+          fi
+      - name: Delete expired non-Pages Actions artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
