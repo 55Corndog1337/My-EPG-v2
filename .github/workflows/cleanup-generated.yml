@@ -1,9 +1,6 @@
 name: Clean obsolete generated EPG data
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Combined EPG 2 UK6 Sports37 AHL']
-    types: [completed]
 permissions:
   contents: write
   actions: write
