@@ -1,0 +1,43 @@
+name: Clean obsolete generated EPG data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: generated-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Remove abandoned Roku generated outputs
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch --depth=1 origin main
+            git reset --hard origin/main
+            git rm -r --ignore-unmatch v5-output/roku-index v5-output/roku-guide.json
+            if git diff --cached --quiet; then break; fi
+            git commit -m "Remove retired Roku generated files"
+            if git push origin HEAD:main; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+          done
+      - name: Delete Actions artifacts older than 48 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.created_at < \"$cutoff\" and .name != \"github-pages\") | .id" > /tmp/expired-artifacts
+          while read -r id; do
+            gh api --method DELETE "repos/$REPO/actions/artifacts/$id"
+          done < /tmp/expired-artifacts
