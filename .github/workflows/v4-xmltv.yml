@@ -72,3 +72,5 @@ jobs:
           done
           exit 1
 # Trigger combined NCAAB and NCAAF EPG refresh after college source update.
+
+# Trigger fresh EPG generation to restore programme coverage.
