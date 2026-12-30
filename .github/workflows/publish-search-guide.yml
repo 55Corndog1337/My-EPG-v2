@@ -32,6 +32,8 @@ jobs:
           ref: main
       - uses: actions/configure-pages@v5
       - name: Generate mobile programme index
+        env:
+          EXTRA_EPG_URL: ${{ secrets.EXTRA_EPG_URL }}
         run: |
           python3 guide/build-search-index.py
           test -s guide/programmes.json
