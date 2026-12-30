@@ -1,17 +1,9 @@
 name: Combined EPG 2 UK6 Sports37 AHL
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'v4/build.py'
-      - 'v4/espn-plus-live.csv'
-      - 'v4/flosports.py'
-      - 'v4/flosports-live.csv'
-      - '.github/workflows/v4-xmltv.yml'
   schedule:
-    # Hourly trigger; local-time gate below handles EST and EDT.
-    - cron: '0 * * * *'
+    - cron: '0 15 * * *'
+      timezone: 'America/New_York'
 permissions:
   contents: write
 concurrency:
@@ -22,27 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Check Eastern schedule
-        id: clock
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import os
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-          hour = datetime.now(ZoneInfo('America/New_York')).hour
-          allowed = os.environ['EVENT_NAME'] != 'schedule' or hour in (6, 12, 15, 18)
-          print('run=' + str(allowed).lower())
-          print('Eastern hour:', hour, file=__import__('sys').stderr)
-          PY
       - uses: actions/checkout@v4
-        if: steps.clock.outputs.run == 'true'
       - name: Merge source guides
-        if: steps.clock.outputs.run == 'true'
         run: python3 v4/build.py
       - name: Validate XMLTV
-        if: steps.clock.outputs.run == 'true'
         run: |
           python3 - <<'PY'
           import gzip,xml.etree.ElementTree as ET
@@ -54,7 +29,6 @@ jobs:
           print('XMLTV valid')
           PY
       - name: Publish combined guide
-        if: steps.clock.outputs.run == 'true'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -71,6 +45,3 @@ jobs:
             sleep 5
           done
           exit 1
-# Trigger combined NCAAB and NCAAF EPG refresh after college source update.
-
-# Trigger fresh EPG generation to restore programme coverage.

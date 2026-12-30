@@ -1,97 +1,63 @@
 name: Clean obsolete generated EPG data
 on:
-  workflow_dispatch:
   workflow_run:
-    workflows: ['Publish Searchable EPG Website']
+    workflows: ['Combined EPG 2 UK6 Sports37 AHL']
     types: [completed]
 permissions:
   contents: write
-  actions: write
+  actions: read
 concurrency:
-  group: generated-cleanup
+  group: v4-xmltv-generator
   cancel-in-progress: false
 jobs:
   cleanup:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Confirm a fresh successful build and deployment
-        id: gate
+      - name: Verify the triggering generator published a validated guide
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = workflow_dispatch ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" > /tmp/pages-jobs.json
-          gh api "repos/$REPO/actions/workflows/v4-xmltv.yml/runs?status=success&per_page=10" > /tmp/build-runs.json
-          ready=false
-          if jq -e 'any(.jobs[]; .conclusion == "success" and any(.steps[]; .name == "Run actions/deploy-pages@v4" and .conclusion == "success"))' /tmp/pages-jobs.json >/dev/null; then
-            for id in $(jq -r '.workflow_runs[] | .id' /tmp/build-runs.json); do
-              if gh api "repos/$REPO/actions/runs/$id/jobs" | jq -e 'any(.jobs[]; any(.steps[]; .name == "Publish combined guide" and .conclusion == "success"))' >/dev/null; then
-                ready=true
-                break
-              fi
-            done
-          fi
-          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" | jq -e '
+            any(.jobs[]; .conclusion == "success"
+              and any(.steps[]; .name == "Validate XMLTV" and .conclusion == "success")
+              and any(.steps[]; .name == "Publish combined guide" and .conclusion == "success"))' >/dev/null
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.ready == 'true'
         with:
           ref: main
           fetch-depth: 0
-      - name: Validate current guide and determine retention cutoff
-        if: steps.gate.outputs.ready == 'true'
-        id: validate
+      - name: Validate the current published guide
         run: |
           python3 - <<'PY'
           import gzip, xml.etree.ElementTree as ET
-          with gzip.open('v4-output/epg.xml.gz','rb') as f:
-              root=ET.parse(f).getroot()
-          assert root.tag=='tv' and root.find('channel') is not None and root.find('programme') is not None
+          with gzip.open('v4-output/epg.xml.gz', 'rb') as f:
+              root = ET.parse(f).getroot()
+          assert root.tag == 'tv' and root.find('channel') is not None and root.find('programme') is not None
           PY
-          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "cutoff=$(date -u -d '24 hours ago' +%s)" >> "$GITHUB_OUTPUT"
       - name: Install history cleanup tool
-        if: steps.gate.outputs.ready == 'true'
         run: pip install git-filter-repo==2.47.0
-      - name: Purge old generated guide versions only
-        if: steps.gate.outputs.ready == 'true'
-        env:
-          CUTOFF: ${{ steps.validate.outputs.cutoff }}
-          ORIGINAL_HEAD: ${{ steps.validate.outputs.head }}
+      - name: Keep only the latest generated V4 guide in main history
         run: |
           set -euo pipefail
-          # Preserve every current tracked file, including the latest guide.
+          guide=v4-output/epg.xml.gz
+          original_head=$(git rev-parse HEAD)
           git ls-tree -r HEAD > /tmp/before-tree
-          # Keep the last change before the cutoff as a baseline for each guide.
-          export KEEP_V4=$(git log -1 --before="@$CUTOFF" --format=%H -- v4-output/epg.xml.gz)
-          export KEEP_V5=$(git log -1 --before="@$CUTOFF" --format=%H -- v5-output/epg.xml.gz)
+          export KEEP_V4=$(git log -1 --format=%H HEAD -- "$guide")
+          test -n "$KEEP_V4"
           git filter-repo --force --refs refs/heads/main --commit-callback '
           import os
-          paths = {b"v4-output/epg.xml.gz": os.environ["KEEP_V4"].encode(), b"v5-output/epg.xml.gz": os.environ["KEEP_V5"].encode()}
-          cutoff = int(os.environ["CUTOFF"])
-          if int(commit.committer_date.split()[0]) < cutoff:
-              commit.file_changes = [c for c in commit.file_changes if c.filename not in paths or commit.original_id == paths[c.filename]]
+          path = b"v4-output/epg.xml.gz"
+          keep = os.environ["KEEP_V4"].encode()
+          if commit.original_id != keep:
+              commit.file_changes = [c for c in commit.file_changes if c.filename != path]
           '
           git ls-tree -r HEAD > /tmp/after-tree
-          # Refuse to publish if any current file changed.
+          # Never publish a rewrite that changes any currently tracked file.
           diff -u /tmp/before-tree /tmp/after-tree
-          if [ "$(git rev-parse HEAD)" != "$ORIGINAL_HEAD" ]; then
-            git push --force-with-lease=refs/heads/main:$ORIGINAL_HEAD origin HEAD:refs/heads/main
+          if [ "$(git rev-parse HEAD)" != "$original_head" ]; then
+            git push --force-with-lease=refs/heads/main:$original_head origin HEAD:refs/heads/main
           fi
-      - name: Delete expired non-Pages Actions artifacts
-        if: steps.gate.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cutoff=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.created_at < \"$cutoff\" and .name != \"github-pages\") | .id" > /tmp/expired-artifacts
-          while read -r id; do
-            gh api --method DELETE "repos/$REPO/actions/artifacts/$id"
-          done < /tmp/expired-artifacts
