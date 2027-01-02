@@ -5,13 +5,14 @@ import csv
 import gzip
 import re
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "v4-mappings" / "ahl-season-2026-27.csv"
+INVENTORY = ROOT / "channels.csv"
 OUTPUT = ROOT / "v4-output" / "ahl-2026-27.xml.gz"
 EASTERN = ZoneInfo("America/New_York")
 
@@ -77,11 +78,33 @@ def add(root, cid, start, stop, title, desc=None):
         ET.SubElement(p, "desc", lang="en").text = desc
         ET.SubElement(p, "category", lang="en").text = "Ice Hockey"
 
-def build(source, output):
+def add_gap(root, cid, start, stop, title):
+    # Daily boundaries ensure players filtering past programme starts still see
+    # a current listing, even when the next game is several days away.
+    while start < stop:
+        local = start.astimezone(EASTERN)
+        midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        end = min(stop, midnight.astimezone(timezone.utc))
+        add(root, cid, start, end, title)
+        start = end
+
+def build(source, output, inventory=INVENTORY):
     games = {}
+    team_streams = defaultdict(set)
+    inventory_names = {}
+    with inventory.open(newline="", encoding="utf-8-sig") as f:
+        for row in csv.DictReader(f):
+            name = (row.get("ChannelName") or "").strip()
+            sid = (row.get("StreamID") or "").strip()
+            if sid and "AHL TEAMS" in name.upper() and "AHL" in (row.get("Group") or "").upper():
+                inventory_names[sid] = name
+
     with source.open(newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             away, home = row["Away"].strip(), row["Home"].strip()
+            team, sid = row["Team"].strip(), row["StreamID"].strip()
+            if team and sid and sid in inventory_names and team in (away, home):
+                team_streams[team].add(sid)
             start, end = parse(row["StartUTC"]), parse(row["EndUTC"])
             if not away or not home or away == home or end <= start:
                 raise ValueError(f"Invalid game: {row}")
@@ -99,15 +122,24 @@ def build(source, output):
     if len(set(ids.values())) != 32:
         raise ValueError("Duplicate channel IDs")
     root = ET.Element("tv", {"generator-info-name": "My-EPG-v2 AHL 2026-27 full season"})
+    channel_ids = {}
     for team, cid in sorted(ids.items()):
+        aliases = [("xtream." + sid, inventory_names[sid]) for sid in sorted(team_streams[team])]
+        channel_ids[team] = [cid] + [aid for aid, _ in aliases]
         ch = ET.SubElement(root, "channel", id=cid)
         ET.SubElement(ch, "display-name").text = display_team(team)
+        for _, name in aliases:
+            ET.SubElement(ch, "display-name").text = name
         ET.SubElement(ch, "icon", src=TEAM_LOGOS[display_team(team)])
+        for aid, name in aliases:
+            alias = ET.SubElement(root, "channel", id=aid)
+            ET.SubElement(alias, "display-name").text = name
+            ET.SubElement(alias, "display-name").text = display_team(team)
+            ET.SubElement(alias, "icon", src=TEAM_LOGOS[display_team(team)])
 
     season_start = datetime(2026, 10, 2, tzinfo=EASTERN).astimezone(timezone.utc)
     season_end = datetime(2027, 4, 13, tzinfo=EASTERN).astimezone(timezone.utc)
     for team, fixtures in sorted(by_team.items()):
-        cid = ids[team]
         cursor = season_start
         for start, end, away, home in sorted(fixtures):
             if start < cursor:
@@ -115,10 +147,12 @@ def build(source, output):
             title = f"{display_team(away)} @ {display_team(home)}"
             local = start.astimezone(EASTERN)
             when = local.strftime("%A, %B %d, %I:%M %p %Z")
-            add(root, cid, cursor, start, f"Next Game: {title} ({when})")
-            add(root, cid, start, end, title, f"AHL 2026-27 regular season; {when}.")
+            for cid in channel_ids[team]:
+                add_gap(root, cid, cursor, start, f"Next Game: {title} ({when})")
+                add(root, cid, start, end, title, f"AHL 2026-27 regular season; {when}.")
             cursor = end
-        add(root, cid, cursor, season_end, "Event concluded")
+        for cid in channel_ids[team]:
+            add_gap(root, cid, cursor, season_end, "Event concluded")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     raw = ET.tostring(root, encoding="utf-8", xml_declaration=True)
@@ -130,5 +164,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=SOURCE)
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--inventory", type=Path, default=INVENTORY)
     args = parser.parse_args()
-    build(args.source, args.output)
+    build(args.source, args.output, args.inventory)
