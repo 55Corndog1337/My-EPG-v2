@@ -15,6 +15,47 @@ SOURCE = ROOT / "v4-mappings" / "ahl-season-2026-27.csv"
 OUTPUT = ROOT / "v4-output" / "ahl-2026-27.xml.gz"
 EASTERN = ZoneInfo("America/New_York")
 
+# Official AHL directory images; San Jose from its official team website.
+TEAM_LOGOS = {
+    "Abbotsford Canucks": "https://theahl.com/wp-content/uploads/sites/3/2023/11/abb1200.png",
+    "Bakersfield Condors": "https://theahl.com/wp-content/uploads/sites/3/2023/11/bak1200.png",
+    "Belleville Senators": "https://theahl.com/wp-content/uploads/sites/3/2023/11/bel1200.png",
+    "Calgary Wranglers": "https://theahl.com/wp-content/uploads/sites/3/2023/11/cgy1200.png",
+    "Charlotte Checkers": "https://theahl.com/wp-content/uploads/sites/3/2023/11/clt1200.png",
+    "Chicago Wolves": "https://theahl.com/wp-content/uploads/sites/3/2023/11/chi1200.png",
+    "Cleveland Monsters": "https://theahl.com/wp-content/uploads/sites/3/2023/11/cle1200.png",
+    "Coachella Valley Firebirds": "https://theahl.com/wp-content/uploads/sites/3/2023/11/cv1200.png",
+    "Colorado Eagles": "https://theahl.com/wp-content/uploads/sites/3/2023/11/col1200.png",
+    "Grand Rapids Griffins": "https://theahl.com/wp-content/uploads/sites/3/2023/11/gr1200.png",
+    "Hamilton Hammers": "https://theahl.com/wp-content/uploads/sites/3/2026/06/ham1200.png",
+    "Hartford Wolf Pack": "https://theahl.com/wp-content/uploads/sites/3/2023/11/hfd1200.png",
+    "Henderson Silver Knights": "https://theahl.com/wp-content/uploads/sites/3/2023/11/hsk1200.png",
+    "Hershey Bears": "https://theahl.com/wp-content/uploads/sites/3/2023/11/her1200.png",
+    "Iowa Wild": "https://theahl.com/wp-content/uploads/sites/3/2023/11/ia1200.png",
+    "Laval Rocket": "https://theahl.com/wp-content/uploads/sites/3/2023/11/lav1200.png",
+    "Lehigh Valley Phantoms": "https://theahl.com/wp-content/uploads/sites/3/2023/11/lv1200.png",
+    "Manitoba Moose": "https://theahl.com/wp-content/uploads/sites/3/2023/11/mb1200.png",
+    "Milwaukee Admirals": "https://theahl.com/wp-content/uploads/sites/3/2023/11/mil1200.png",
+    "Ontario Reign": "https://theahl.com/wp-content/uploads/sites/3/2026/06/ont1200_26.png",
+    "Providence Bruins": "https://theahl.com/wp-content/uploads/sites/3/2023/11/pro1200.png",
+    "Rochester Americans": "https://theahl.com/wp-content/uploads/sites/3/2023/11/roc1200.png",
+    "Rockford IceHogs": "https://theahl.com/wp-content/uploads/sites/3/2023/11/rfd1200.png",
+    "San Diego Gulls": "https://theahl.com/wp-content/uploads/sites/3/2023/11/sd1200.png",
+    "San Jose Barracuda": "https://d7ejvexv8z1z7.cloudfront.net/assets/teams/_1200x630_fit_center-center_82_none/San-Jose-Barracuda.png?mtime=1748906955",
+    "Springfield Thunderbirds": "https://theahl.com/wp-content/uploads/sites/3/2023/11/spr1200.png",
+    "Syracuse Crunch": "https://theahl.com/wp-content/uploads/sites/3/2023/11/syr1200.png",
+    "Texas Stars": "https://theahl.com/wp-content/uploads/sites/3/2023/11/tex1200.png",
+    "Toronto Marlies": "https://theahl.com/wp-content/uploads/sites/3/2023/11/tor1200.png",
+    "Tucson Roadrunners": "https://theahl.com/wp-content/uploads/sites/3/2026/06/tuc1200_26-1.png",
+    "Utica Comets": "https://theahl.com/wp-content/uploads/sites/3/2023/11/utc1200.png",
+    "Wilkes-Barre/Scranton Penguins": "https://theahl.com/wp-content/uploads/sites/3/2023/11/wbs1200.png"
+}
+
+# Preserve the previous Hamilton XMLTV ID for existing player assignments.
+def display_team(team):
+    return "Hamilton Hammers" if team == "Hamilton" else team
+
+
 def stamp(dt):
     return dt.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S +0000")
 
@@ -60,7 +101,8 @@ def build(source, output):
     root = ET.Element("tv", {"generator-info-name": "My-EPG-v2 AHL 2026-27 full season"})
     for team, cid in sorted(ids.items()):
         ch = ET.SubElement(root, "channel", id=cid)
-        ET.SubElement(ch, "display-name").text = team
+        ET.SubElement(ch, "display-name").text = display_team(team)
+        ET.SubElement(ch, "icon", src=TEAM_LOGOS[display_team(team)])
 
     season_start = datetime(2026, 10, 2, tzinfo=EASTERN).astimezone(timezone.utc)
     season_end = datetime(2027, 4, 13, tzinfo=EASTERN).astimezone(timezone.utc)
@@ -70,7 +112,7 @@ def build(source, output):
         for start, end, away, home in sorted(fixtures):
             if start < cursor:
                 raise ValueError(f"Overlapping games for {team}: {start}")
-            title = f"{away} @ {home}"
+            title = f"{display_team(away)} @ {display_team(home)}"
             local = start.astimezone(EASTERN)
             when = local.strftime("%A, %B %d, %I:%M %p %Z")
             add(root, cid, cursor, start, f"Next Game: {title} ({when})")
